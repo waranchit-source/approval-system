@@ -13,7 +13,8 @@
   (cells carry `data-label`). Messages use `showToast()`; confirmations still use `confirm()`.
   Batch "Print PDF for Approval" prints from a hidden iframe (`printHtmlInFrame`), not a pop-up window; the document is ONE
   page in the orientation the user picks in the print dialog (no @page size is forced; columns #, Ref No., Requestor,
-  Description, Supplier, INV, Branch, Bank, Account No., Amount, grand total, one Approver box); an inline script
+  Description, Supplier, INV, Branch, Bank, Account No., Amount, grand total, then two signature boxes side by side:
+  Requestor and Approver); an inline script
   pre-computes CSS zoom for A4 portrait and A4 landscape and injects @media print (orientation) rules (minimum zoom 0.3),
   and a details box on top
   (Requestor Name, Senders, Date or date range, Overall Status = "Print PDF for Approval", Approved By = approver group).
@@ -67,3 +68,4 @@ Every action is written to sheet "Activity Log" via `logActivity_` (failures nev
   fit-to-one-page loop (it compared the un-zoomed height, so long documents could spill onto page 2).
 - 2026-12-08: batch PDF follows the paper orientation chosen in the print dialog (portrait or landscape, still one page)
   and has a Requestor column (shown on the first row of each Ref).
+- 2026-12-08 (2): added a Requestor signature box next to the Approver box at the bottom of the batch PDF.
