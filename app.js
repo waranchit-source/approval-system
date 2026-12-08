@@ -1706,7 +1706,7 @@ function buildApprovalPrintHtml(requests) {
             '.c-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }' +
             'tfoot td { background: #F8FAFC; font-weight: 800; font-size: 12px; border-top: 2px solid #1D4ED8; }' +
             'tfoot .c-num { color: #1D4ED8; font-size: 13px; }' +
-            '.foot { display: flex; justify-content: flex-end; margin-top: 14px; }' +
+            '.foot { display: flex; justify-content: flex-end; gap: 18px; margin-top: 14px; }' +
             '.sign-box { width: 260px; border: 1px solid #94A3B8; border-radius: 6px; padding: 8px 14px 10px; text-align: center; font-size: 11px; color: #334155; }' +
             '.sign-title { font-weight: 800; font-size: 12px; color: #0F172A; text-transform: uppercase; letter-spacing: 0.04em; }' +
             '.sign-line { border-bottom: 1px solid #0F172A; height: 40px; margin: 0 8px; }' +
@@ -1757,6 +1757,13 @@ function buildApprovalPrintHtml(requests) {
                     '</tr></tfoot>' +
                 '</table>' +
                 '<div class="foot">' +
+                    '<div class="sign-box">' +
+                        '<div class="sign-title">Requestor</div>' +
+                        '<div class="sign-line"></div>' +
+                        '<div class="sign-caption">Signature</div>' +
+                        '<div class="sign-name">( ........................................................ )</div>' +
+                        '<div class="sign-date">Date: ........ / ........ / ............</div>' +
+                    '</div>' +
                     '<div class="sign-box">' +
                         '<div class="sign-title">Approver</div>' +
                         '<div class="sign-line"></div>' +
