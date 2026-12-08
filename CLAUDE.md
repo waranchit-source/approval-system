@@ -12,8 +12,10 @@
   bulk bar (Print PDF / Send email enabled only with a selection) + table that turns into cards under 768px
   (cells carry `data-label`). Messages use `showToast()`; confirmations still use `confirm()`.
   Batch "Print PDF for Approval" prints from a hidden iframe (`printHtmlInFrame`), not a pop-up window; the document is ONE
-  A4 landscape page (#, Ref No., Description, Supplier, INV, Branch, Bank, Account No., Amount, grand total, one Approver box);
-  an inline script shrinks it with CSS zoom to fit one page (minimum zoom 0.3, ~70-90 items max), and a details box on top
+  page in the orientation the user picks in the print dialog (no @page size is forced; columns #, Ref No., Requestor,
+  Description, Supplier, INV, Branch, Bank, Account No., Amount, grand total, one Approver box); an inline script
+  pre-computes CSS zoom for A4 portrait and A4 landscape and injects @media print (orientation) rules (minimum zoom 0.3),
+  and a details box on top
   (Requestor Name, Senders, Date or date range, Overall Status = "Print PDF for Approval", Approved By = approver group).
   Every select in the request form is wrapped by `enhanceSelect()` (type-to-filter list; the real <select> stays hidden for
   values/validation; its `value` setter is patched so programmatic changes update the visible text).
@@ -32,6 +34,8 @@
 - Deliver full files, no shortened code, and do not add explanatory comments to the code.
 - Explain any manual steps the owner must do (e.g. paste Code.gs and deploy a new version).
 - Ask before touching sensitive data (e.g. reading the Approval sheet, which has bank account numbers).
+- Model preference: default Opus 5.5; use Fable (5.2 as the owner wrote it) for harder work and fall back to Opus 5.5
+  if Fable is unavailable; drop to Sonnet or Haiku for simple tasks.
 
 ## Data model (sheet "Approval", one row per item, grouped by REQ number)
 A Date | B REQ-xxxx | C Description | D Amount | E VAT | F WHT | G Total | H File URL | I Image URL | J Invoice |
@@ -61,3 +65,5 @@ Every action is written to sheet "Activity Log" via `logActivity_` (failures nev
   white + blue theme, Admin Activity Log, speed (caches, prefetch, fewer round trips, deferred notification email).
 - 2026-10-28 (4): batch PDF details box restored on top (Overall Status shows "Print PDF for Approval"); fixed the
   fit-to-one-page loop (it compared the un-zoomed height, so long documents could spill onto page 2).
+- 2026-12-08: batch PDF follows the paper orientation chosen in the print dialog (portrait or landscape, still one page)
+  and has a Requestor column (shown on the first row of each Ref).
