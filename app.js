@@ -1644,7 +1644,7 @@ function buildApprovalPrintHtml(requests) {
         if (isoDate) requestDates.push(isoDate);
         validItems.forEach(item => {
             grandTotal += toNumber(item.total);
-            rows.push({ reqNo: reqNo, item: item });
+            rows.push({ reqNo: reqNo, requestorName: toText(req.requestorName), item: item });
         });
     });
 
@@ -1658,6 +1658,7 @@ function buildApprovalPrintHtml(requests) {
         return '<tr' + (isFirstOfRef && index > 0 ? ' class="ref-start"' : '') + '>' +
             '<td class="c-center">' + (index + 1) + '</td>' +
             '<td class="c-ref">' + (isFirstOfRef ? escapeHtml(row.reqNo) : '') + '</td>' +
+            '<td class="c-req">' + (isFirstOfRef ? escapeHtml(row.requestorName || '-') : '') + '</td>' +
             '<td class="c-desc">' + escapeHtml(item.description) + '</td>' +
             '<td>' + escapeHtml(item.supplierName || '-') + '</td>' +
             '<td>' + escapeHtml(item.invoice || '-') + '</td>' +
@@ -1677,7 +1678,7 @@ function buildApprovalPrintHtml(requests) {
     return '<!DOCTYPE html>' +
         '<html><head><meta charset="UTF-8"><title>' + escapeHtml(docTitle) + '</title>' +
         '<style>' +
-            '@page { size: A4 landscape; margin: 10mm; }' +
+            '@page { margin: 10mm; }' +
             'html, body { margin: 0; padding: 0; background: #fff; }' +
             'body { font-family: "Segoe UI", Tahoma, "Leelawadee UI", Arial, sans-serif; color: #0F172A; -webkit-print-color-adjust: exact; print-color-adjust: exact; }' +
             '#sheet { width: 277mm; }' +
@@ -1699,6 +1700,7 @@ function buildApprovalPrintHtml(requests) {
             'tr.ref-start td { border-top: 1.5px solid #94A3B8; }' +
             '.c-center { text-align: center; }' +
             '.c-ref { font-weight: 700; color: #1D4ED8; white-space: nowrap; }' +
+            '.c-req { font-weight: 600; color: #334155; }' +
             '.c-desc { font-weight: 600; }' +
             '.c-nowrap { white-space: nowrap; }' +
             '.c-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }' +
@@ -1738,18 +1740,19 @@ function buildApprovalPrintHtml(requests) {
                 '<table>' +
                     '<thead><tr>' +
                         '<th class="c-center" style="width:4%;">#</th>' +
-                        '<th style="width:9%;">Ref No.</th>' +
-                        '<th style="width:25%;">Description</th>' +
-                        '<th style="width:16%;">Supplier</th>' +
-                        '<th style="width:10%;">INV</th>' +
+                        '<th style="width:8%;">Ref No.</th>' +
+                        '<th style="width:12%;">Requestor</th>' +
+                        '<th style="width:20%;">Description</th>' +
+                        '<th style="width:14%;">Supplier</th>' +
+                        '<th style="width:9%;">INV</th>' +
                         '<th class="c-center" style="width:8%;">Branch</th>' +
-                        '<th style="width:9%;">Bank</th>' +
-                        '<th style="width:9%;">Account No.</th>' +
-                        '<th style="width:10%; text-align:right;">Amount (THB)</th>' +
+                        '<th style="width:8%;">Bank</th>' +
+                        '<th style="width:8%;">Account No.</th>' +
+                        '<th style="width:9%; text-align:right;">Amount (THB)</th>' +
                     '</tr></thead>' +
                     '<tbody>' + bodyRows + '</tbody>' +
                     '<tfoot><tr>' +
-                        '<td colspan="8" style="text-align:right;">GRAND TOTAL</td>' +
+                        '<td colspan="9" style="text-align:right;">GRAND TOTAL</td>' +
                         '<td class="c-num">' + formatMoney(grandTotal) + '</td>' +
                     '</tr></tfoot>' +
                 '</table>' +
@@ -1767,16 +1770,35 @@ function buildApprovalPrintHtml(requests) {
                 '(function () {' +
                     'var sheet = document.getElementById("sheet");' +
                     'var mm = 96 / 25.4;' +
-                    'var maxHeight = 186 * mm;' +
-                    'var fullWidth = 277 * mm;' +
-                    'var zoom = 1;' +
-                    'for (var i = 0; i < 8; i++) {' +
-                        'var rendered = sheet.getBoundingClientRect().height;' +
-                        'if (rendered <= maxHeight) break;' +
-                        'zoom = Math.max(0.3, zoom * (maxHeight / rendered) * 0.98);' +
-                        'sheet.style.zoom = zoom.toFixed(3);' +
-                        'sheet.style.width = (fullWidth / zoom).toFixed(1) + "px";' +
+                    'var designWidth = 277 * mm;' +
+                    'function fit(pageWidth, pageHeight) {' +
+                        'var zoom = Math.min(1, pageWidth / designWidth);' +
+                        'function apply() {' +
+                            'sheet.style.zoom = zoom.toFixed(3);' +
+                            'sheet.style.width = (pageWidth / zoom).toFixed(1) + "px";' +
+                        '}' +
+                        'apply();' +
+                        'for (var i = 0; i < 10; i++) {' +
+                            'var overflow = sheet.scrollWidth / sheet.clientWidth;' +
+                            'if (overflow > 1.01) {' +
+                                'zoom = Math.max(0.3, zoom / overflow);' +
+                                'apply();' +
+                                'continue;' +
+                            '}' +
+                            'var rendered = sheet.getBoundingClientRect().height;' +
+                            'if (rendered <= pageHeight) break;' +
+                            'zoom = Math.max(0.3, zoom * (pageHeight / rendered) * 0.98);' +
+                            'apply();' +
+                        '}' +
+                        'return "#sheet { zoom: " + zoom.toFixed(3) + "; width: " + (pageWidth / zoom).toFixed(1) + "px; }";' +
                     '}' +
+                    'var landscape = fit(277 * mm, 186 * mm);' +
+                    'var portrait = fit(190 * mm, 273 * mm);' +
+                    'sheet.style.zoom = "";' +
+                    'sheet.style.width = "";' +
+                    'var style = document.createElement("style");' +
+                    'style.textContent = landscape + "@media print and (orientation: portrait) { " + portrait + " } @media print and (orientation: landscape) { " + landscape + " }";' +
+                    'document.head.appendChild(style);' +
                 '})();' +
             '<\/script>' +
         '</body></html>';
