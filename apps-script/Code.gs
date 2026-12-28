@@ -26,6 +26,11 @@ var SUBMIT_CACHE_SECONDS = 21600;
 var DROPDOWN_CACHE_SECONDS = 300;
 var USER_CACHE_SECONDS = 120;
 var ACTIVITY_LIMIT = 500;
+var WEB_APP_URL = 'https://waranchit-source.github.io/approval-system/';
+var MIN_PASSWORD_LENGTH = 6;
+var RESET_TOKEN_TTL_MS = 30 * 60 * 1000;
+var RESET_COOLDOWN_SECONDS = 60;
+var RESET_MAX_PER_HOUR = 5;
 
 function setupDrivePermission() {
   var file = DriveApp.createFile("test_permission_approval_system.txt", "Test");
@@ -358,7 +363,9 @@ function getAuthUser_(token) {
   var parts = payload.split('|');
   var expires = Number(parts[1]);
   if (!expires || expires < Date.now()) return null;
-  return findAuthUser_(parts[0]);
+  var user = findAuthUser_(parts[0]);
+  if (user && user.passwordChangedAt && expires - TOKEN_TTL_MS < user.passwordChangedAt) return null;
+  return user;
 }
 
 function findAuthUser_(userId) {
@@ -373,8 +380,64 @@ function findAuthUser_(userId) {
   var found = findUserRow_(userId);
   if (!found || str_(found.row[4]) !== 'Approved') return null;
   var user = userFromRow_(found.row);
+  user.passwordChangedAt = Number(PropertiesService.getScriptProperties().getProperty(passwordChangedKey_(userId))) || 0;
   cache.put(key, JSON.stringify(user), USER_CACHE_SECONDS);
   return user;
+}
+
+function passwordChangedKey_(userId) {
+  return 'PWD_CHANGED|' + str_(userId).toLowerCase();
+}
+
+function setUserPassword_(found, password) {
+  var id = str_(found.row[0]).toLowerCase();
+  found.sheet.getRange(found.index + 1, 2).setValue(hashPassword_(password));
+  PropertiesService.getScriptProperties().setProperty(passwordChangedKey_(id), String(Date.now()));
+  CacheService.getScriptCache().remove('authuser|' + id);
+}
+
+function resetSignature_(payload, storedPassword) {
+  return sign_(payload + '|' + String(storedPassword));
+}
+
+function createResetToken_(found) {
+  var payload = 'reset|' + str_(found.row[0]).toLowerCase() + '|' + (Date.now() + RESET_TOKEN_TTL_MS);
+  var encoded = Utilities.base64EncodeWebSafe(payload, Utilities.Charset.UTF_8).replace(/=+$/, '');
+  return encoded + '.' + resetSignature_(payload, found.row[1]);
+}
+
+function findUserByResetToken_(token) {
+  var t = str_(token);
+  var dot = t.indexOf('.');
+  if (dot < 1) return null;
+  var encoded = t.slice(0, dot);
+  var signature = t.slice(dot + 1);
+  var payload;
+  try {
+    while (encoded.length % 4) encoded += '=';
+    payload = Utilities.newBlob(Utilities.base64DecodeWebSafe(encoded)).getDataAsString('UTF-8');
+  } catch (e) {
+    return null;
+  }
+  var parts = payload.split('|');
+  if (parts.length !== 3 || parts[0] !== 'reset') return null;
+  var expires = Number(parts[2]);
+  if (!expires || expires < Date.now()) return null;
+  var found = findUserRow_(parts[1]);
+  if (!found || str_(found.row[4]) === 'Rejected') return null;
+  if (resetSignature_(payload, found.row[1]) !== signature) return null;
+  return found;
+}
+
+function allowResetEmail_(userId) {
+  var cache = CacheService.getScriptCache();
+  var id = str_(userId).toLowerCase();
+  var countKey = 'forgotcount|' + id;
+  var count = Number(cache.get(countKey)) || 0;
+  if (cache.get('forgot|' + id) || count >= RESET_MAX_PER_HOUR) return false;
+  cache.put('forgot|' + id, '1', RESET_COOLDOWN_SECONDS);
+  cache.put(countKey, String(count + 1), 3600);
+  return true;
 }
 
 function canAccess_(user, senderName) {
@@ -728,6 +791,8 @@ function doPost(e) {
 
     if (action === 'register') return handleRegister_(payload.data || {});
     if (action === 'login') return handleLogin_(payload.data || {});
+    if (action === 'forgotPassword') return handleForgotPassword_(payload.data || {});
+    if (action === 'resetPassword') return handleResetPassword_(payload.data || {});
 
     var user = getAuthUser_(payload.token);
     if (!user) return errorOut_('Your session has expired. Please login again.', 'AUTH_REQUIRED');
@@ -741,6 +806,8 @@ function doPost(e) {
     if (action === 'printBatchRequest') return handlePrintBatch_(user, payload.reqNos);
     if (action === 'manualApprove') return handleManualApprove_(user, payload);
     if (action === 'getActivityLog') return handleGetActivityLog_(user, payload);
+    if (action === 'getUsers') return handleGetUsers_(user);
+    if (action === 'adminResetPassword') return handleAdminResetPassword_(user, payload.data || {});
 
     return errorOut_('Unknown action.');
   } catch (err) {
@@ -785,6 +852,108 @@ function handleLogin_(data) {
   var user = userFromRow_(found.row);
   logActivity_(user, 'Login', '', '');
   return jsonOut_({ status: 'success', user: user, token: createToken_(user.id) });
+}
+
+function handleForgotPassword_(data) {
+  var id = str_(data.id);
+  if (!id || id.indexOf('@') < 1) return errorOut_('Please enter a valid email.');
+
+  var found = findUserRow_(id);
+  if (found && str_(found.row[4]) !== 'Rejected' && allowResetEmail_(id)) {
+    var user = userFromRow_(found.row);
+    try {
+      sendPasswordResetEmail_(user, WEB_APP_URL + '#reset=' + createResetToken_(found));
+    } catch (err) {
+      console.error(err);
+      return errorOut_('Could not send the email right now. Please try again later or contact your Admin.');
+    }
+    logActivity_(user, 'Forgot password (email sent)', '', '');
+  }
+  return jsonOut_({ status: 'success' });
+}
+
+function handleResetPassword_(data) {
+  var password = data.password === undefined || data.password === null ? '' : String(data.password);
+  if (password.length < MIN_PASSWORD_LENGTH) return errorOut_('Password must be at least ' + MIN_PASSWORD_LENGTH + ' characters.');
+
+  return withLock_(function () {
+    var found = findUserByResetToken_(data.token);
+    if (!found) return errorOut_('This reset link is invalid, already used or expired. Please request a new one.');
+    setUserPassword_(found, password);
+    var user = userFromRow_(found.row);
+    logActivity_(user, 'Reset password (email link)', '', '');
+    return jsonOut_({ status: 'success', id: user.id });
+  });
+}
+
+function handleGetUsers_(user) {
+  if (user.role !== 'Admin') return errorOut_('Only Admin can view users.');
+  var sheet = getSheet_(SHEET_USERS);
+  var data = sheet ? sheet.getDataRange().getValues() : [];
+  var users = [];
+  for (var i = 1; i < data.length; i++) {
+    if (!str_(data[i][0])) continue;
+    var item = userFromRow_(data[i]);
+    item.status = str_(data[i][4]);
+    users.push(item);
+  }
+  return jsonOut_({ status: 'success', data: users });
+}
+
+function handleAdminResetPassword_(user, data) {
+  if (user.role !== 'Admin') return errorOut_('Only Admin can reset passwords.');
+  var password = data.password === undefined || data.password === null ? '' : String(data.password);
+  if (password.length < MIN_PASSWORD_LENGTH) return errorOut_('Password must be at least ' + MIN_PASSWORD_LENGTH + ' characters.');
+
+  var result = withLock_(function () {
+    var found = findUserRow_(data.userId);
+    if (!found) return { error: 'User not found.' };
+    setUserPassword_(found, password);
+    return { target: userFromRow_(found.row) };
+  });
+
+  if (result.error) return errorOut_(result.error);
+  logActivity_(user, 'Reset password (by Admin)', '', 'User: ' + result.target.name + ' (' + result.target.id + ')');
+  sendPasswordChangedEmail_(result.target, user);
+  return jsonOut_({ status: 'success', userId: result.target.id });
+}
+
+function passwordEmailHtml_(title, bodyHtml) {
+  return "<div style='font-family:Arial,sans-serif; max-width:560px; margin:0 auto; background:#fff; border:1px solid #e2e8f0; border-radius:12px; overflow:hidden;'>" +
+    "<div style='background:#2563eb; padding:20px 25px; color:#fff;'><h2 style='margin:0; font-size:20px;'>" + esc_(title) + "</h2><p style='margin:4px 0 0 0; opacity:0.9;'>Approval System</p></div>" +
+    "<div style='padding:25px; color:#334155; font-size:14px; line-height:1.6;'>" + bodyHtml + "</div></div>";
+}
+
+function sendPasswordResetEmail_(user, link) {
+  var minutes = Math.round(RESET_TOKEN_TTL_MS / 60000);
+  MailApp.sendEmail({
+    to: user.id,
+    subject: 'Reset your Approval System password',
+    name: 'Approval System',
+    htmlBody: passwordEmailHtml_('Reset your password',
+      "<p style='margin-top:0;'>Hello " + esc_(user.name) + ",</p>" +
+      "<p>We received a request to reset your password. Click the button below to choose a new one.</p>" +
+      "<p style='text-align:center; margin:25px 0;'><a href=\"" + esc_(link) + "\" style=\"background:#2563eb; color:#fff; padding:13px 30px; text-decoration:none; border-radius:10px; font-weight:bold; display:inline-block;\">Reset Password</a></p>" +
+      "<p>This link works once and expires in " + minutes + " minutes.</p>" +
+      "<p style='margin-bottom:0; color:#64748b; font-size:12px;'>If you did not request this, you can ignore this email. Your password will not change.</p>")
+  });
+}
+
+function sendPasswordChangedEmail_(target, admin) {
+  if (target.id.indexOf('@') < 1) return;
+  try {
+    MailApp.sendEmail({
+      to: target.id,
+      subject: 'Your Approval System password was reset',
+      name: 'Approval System',
+      htmlBody: passwordEmailHtml_('Your password was reset',
+        "<p style='margin-top:0;'>Hello " + esc_(target.name) + ",</p>" +
+        "<p>Your password was reset by Admin <strong>" + esc_(admin.name) + "</strong>. Please ask your Admin for the new password.</p>" +
+        "<p style='margin-bottom:0;'>You can also choose your own password with <strong>Forgot password?</strong> on the <a href=\"" + esc_(WEB_APP_URL) + "\">login page</a>.</p>")
+    });
+  } catch (e) {
+    console.error('sendPasswordChangedEmail_ failed: ' + e);
+  }
 }
 
 function handleSubmitRequest_(user, data) {

@@ -268,6 +268,10 @@ input[type="file"].app-input::file-selector-button {
 .auth-remember { display: flex; align-items: center; gap: 8px; margin: 4px 0 22px; padding-left: 0; }
 .auth-remember .form-check-input { margin: 0; float: none; }
 .auth-remember .form-check-label { color: var(--text-2); font-size: 0.875rem; }
+.link-btn { background: none; border: 0; padding: 6px 0; color: var(--primary); font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+.auth-forgot { margin-left: auto; }
+.reset-target { margin: 0 0 16px; }
 .auth-switch { margin: 22px 0 0; text-align: center; color: var(--muted); font-size: 0.875rem; }
 .auth-switch a { font-weight: 600; text-decoration: none; }
 .auth-switch a:hover { text-decoration: underline; }

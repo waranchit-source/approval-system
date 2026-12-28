@@ -11,6 +11,10 @@ let currentSubmitId = null;
 let dashboardStatusFilter = 'all';
 let dashboardLoaded = false;
 let activityData = [];
+let usersData = [];
+let userPasswordModalInstance = null;
+let resetToken = '';
+let resetUserId = '';
 let selectSearchCounter = 0;
 const DROPDOWN_CACHE_KEY = 'approvalDropdowns_v1';
 const nativeSelectValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
@@ -30,6 +34,27 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('registerContainer').style.display = 'none';
         document.getElementById('loginContainer').style.display = 'block';
     });
+
+    document.getElementById('showForgot')?.addEventListener('click', () => {
+        document.getElementById('forgotId').value = document.getElementById('loginId').value.trim();
+        document.getElementById('forgotAlert').style.display = 'none';
+        showAuthScreen('forgotContainer');
+        document.getElementById('forgotId').focus();
+    });
+    document.getElementById('forgotBack')?.addEventListener('click', () => showAuthScreen('loginContainer'));
+    document.getElementById('resetBack')?.addEventListener('click', () => {
+        clearResetForm();
+        showAuthScreen('loginContainer');
+        checkLocalSession();
+    });
+    document.getElementById('resetShowPass')?.addEventListener('change', (e) => {
+        const type = e.target.checked ? 'text' : 'password';
+        document.getElementById('resetPass').type = type;
+        document.getElementById('resetPassConfirm').type = type;
+    });
+    document.getElementById('forgotForm')?.addEventListener('submit', handleForgotPassword);
+    document.getElementById('resetForm')?.addEventListener('submit', handleResetPassword);
+    window.addEventListener('hashchange', openResetLink);
 
     document.getElementById('togglePassword')?.addEventListener('click', function() {
         const passInput = document.getElementById('loginPass');
@@ -90,7 +115,7 @@ document.addEventListener('DOMContentLoaded', () => {
     enhanceSelect(document.getElementById('approverEmail'));
 
     document.querySelectorAll('.sidemenu-btn').forEach(btn => {
-        if(btn.id !== 'btnLoadDashboard' && btn.id !== 'btnLoadActivity') {
+        if(btn.id !== 'btnLoadDashboard' && btn.id !== 'btnLoadActivity' && btn.id !== 'btnLoadUsers') {
             btn.addEventListener('click', (e) => {
                 e.preventDefault();
                 document.querySelectorAll('.sidemenu-btn').forEach(b => b.classList.remove('active'));
@@ -141,6 +166,29 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('searchActivity')?.addEventListener('input', renderActivityLog);
     document.getElementById('activityActionFilter')?.addEventListener('change', renderActivityLog);
 
+    document.getElementById('btnLoadUsers')?.addEventListener('click', (e) => {
+        e.preventDefault();
+        document.querySelectorAll('.sidemenu-btn').forEach(b => b.classList.remove('active'));
+        e.currentTarget.classList.add('active');
+        document.querySelectorAll('.content-section').forEach(sec => sec.style.display = 'none');
+        document.getElementById('usersSection').style.display = 'block';
+        document.querySelector('.page-title').innerText = 'Users';
+        fetchUsers();
+        if(window.innerWidth <= 768) {
+            closeMobileSidebar();
+        }
+    });
+    document.getElementById('btnRefreshUsers')?.addEventListener('click', fetchUsers);
+    document.getElementById('searchUsers')?.addEventListener('input', renderUsers);
+    document.getElementById('usersTableBody')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-user-id]');
+        if (btn) openUserPasswordModal(btn.getAttribute('data-user-id'));
+    });
+    document.getElementById('btnGeneratePassword')?.addEventListener('click', () => {
+        document.getElementById('userPasswordInput').value = generatePassword();
+    });
+    document.getElementById('userPasswordForm')?.addEventListener('submit', handleUserPasswordSubmit);
+
     document.getElementById('btnRefreshDashboard')?.addEventListener('click', () => fetchDashboard());
 
     document.getElementById('btnToggleSidebar')?.addEventListener('click', () => {
@@ -157,8 +205,15 @@ document.addEventListener('DOMContentLoaded', () => {
     if(document.getElementById('approvalModal') && window.bootstrap) {
         approvalModalInstance = new bootstrap.Modal(document.getElementById('approvalModal'));
     }
+    if(document.getElementById('userPasswordModal') && window.bootstrap) {
+        userPasswordModalInstance = new bootstrap.Modal(document.getElementById('userPasswordModal'));
+        document.getElementById('userPasswordModal').addEventListener('hidden.bs.modal', () => {
+            resetUserId = '';
+            document.getElementById('userPasswordInput').value = '';
+        });
+    }
 
-    checkLocalSession();
+    if (!openResetLink()) checkLocalSession();
     fetchDropdownData();
 });
 
@@ -489,6 +544,7 @@ async function postToScript(payload) {
 // Keeps the request form so the same user can log in again and save what they typed
 function forceRelogin(message) {
     if (approvalModalInstance) approvalModalInstance.hide();
+    if (userPasswordModalInstance) userPasswordModalInstance.hide();
     handleLogout(true);
     const alertBox = document.getElementById('loginAlert');
     if (alertBox) {
@@ -663,6 +719,9 @@ function handleLogout(keepForm) {
     window.dashboardData = [];
     dashboardLoaded = false;
     activityData = [];
+    usersData = [];
+    const usersBody = document.getElementById('usersTableBody');
+    if (usersBody) usersBody.innerHTML = '';
     const tbody = document.getElementById('dashboardTableBody');
     if (tbody) tbody.innerHTML = '';
     const activityBody = document.getElementById('activityTableBody');
@@ -748,6 +807,7 @@ async function handleLogin(e) {
     btn.disabled = true;
     btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
     alertBox.style.display = 'none';
+    document.getElementById('loginNotice').style.display = 'none';
 
     try {
         const result = await postToScript({ action: 'login', data: { id: id, password: password } });
@@ -818,6 +878,105 @@ async function handleRegister(e) {
     } finally {
         btn.disabled = false;
         btn.innerText = 'Sign Up';
+    }
+}
+
+function showAuthScreen(containerId) {
+    ['loginContainer', 'registerContainer', 'forgotContainer', 'resetContainer'].forEach(id => {
+        document.getElementById(id).style.display = id === containerId ? 'flex' : 'none';
+    });
+    document.getElementById('appContainer').style.display = 'none';
+}
+
+function showFormAlert(alertBox, type, message) {
+    alertBox.className = 'alert alert-' + type + ' app-alert';
+    alertBox.innerText = message;
+    alertBox.style.display = 'block';
+}
+
+function clearResetForm() {
+    resetToken = '';
+    document.getElementById('resetForm').reset();
+    document.getElementById('resetPass').type = 'password';
+    document.getElementById('resetPassConfirm').type = 'password';
+    document.getElementById('resetAlert').style.display = 'none';
+}
+
+function openResetLink() {
+    const match = window.location.hash.match(/^#reset=(.+)$/);
+    if (!match) return false;
+    clearResetForm();
+    resetToken = match[1];
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    showAuthScreen('resetContainer');
+    return true;
+}
+
+async function handleForgotPassword(e) {
+    e.preventDefault();
+    const btn = document.getElementById('btnForgot');
+    const alertBox = document.getElementById('forgotAlert');
+    const id = document.getElementById('forgotId').value.trim();
+    alertBox.style.display = 'none';
+    if (id.indexOf('@') < 1) {
+        showFormAlert(alertBox, 'danger', 'Please enter a valid email.');
+        return;
+    }
+
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+    try {
+        const result = await postToScript({ action: 'forgotPassword', data: { id: id } });
+        if (result.status === 'success') {
+            showFormAlert(alertBox, 'success', 'If this email has an account, a reset link is on its way. The link expires in 30 minutes. Please also check your spam folder.');
+        } else {
+            showFormAlert(alertBox, 'danger', result.message || 'Could not send the reset link.');
+        }
+    } catch (error) {
+        console.error(error);
+        showFormAlert(alertBox, 'danger', 'System error: Cannot connect to server.');
+    } finally {
+        btn.disabled = false;
+        btn.innerText = 'Send reset link';
+    }
+}
+
+async function handleResetPassword(e) {
+    e.preventDefault();
+    const btn = document.getElementById('btnReset');
+    const alertBox = document.getElementById('resetAlert');
+    const password = document.getElementById('resetPass').value;
+    alertBox.style.display = 'none';
+    if (password.length < 6) {
+        showFormAlert(alertBox, 'danger', 'Password must be at least 6 characters.');
+        return;
+    }
+    if (password !== document.getElementById('resetPassConfirm').value) {
+        showFormAlert(alertBox, 'danger', 'The two passwords do not match.');
+        return;
+    }
+
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+    try {
+        const result = await postToScript({ action: 'resetPassword', data: { token: resetToken, password: password } });
+        if (result.status === 'success') {
+            clearResetForm();
+            handleLogout();
+            showAuthScreen('loginContainer');
+            document.getElementById('loginAlert').style.display = 'none';
+            document.getElementById('loginId').value = result.id || '';
+            document.getElementById('loginPass').value = '';
+            showFormAlert(document.getElementById('loginNotice'), 'success', 'Your password was changed. Please sign in with the new password.');
+        } else {
+            showFormAlert(alertBox, 'danger', result.message || 'Could not change the password.');
+        }
+    } catch (error) {
+        console.error(error);
+        showFormAlert(alertBox, 'danger', 'System error: Cannot connect to server.');
+    } finally {
+        btn.disabled = false;
+        btn.innerText = 'Save new password';
     }
 }
 
@@ -1513,6 +1672,121 @@ function renderActivityLog() {
             '<td class="cell-muted log-details" data-label="Details">' + escapeHtml(a.details || '-') + '</td>' +
         '</tr>';
     }).join('');
+}
+
+async function fetchUsers() {
+    const tbody = document.getElementById('usersTableBody');
+    const refreshBtn = document.getElementById('btnRefreshUsers');
+    if (!currentUser || currentUser.role !== 'Admin') return;
+    if (usersData.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="table-empty"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>Loading users...</td></tr>';
+    }
+    if (refreshBtn) refreshBtn.classList.add('is-loading');
+    try {
+        const result = await postToScript({ action: 'getUsers' });
+        if (result.status === 'success') {
+            usersData = Array.isArray(result.data) ? result.data : [];
+            renderUsers();
+        } else {
+            tbody.innerHTML = '<tr><td colspan="5" class="table-empty"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>' + escapeHtml(result.message || 'Failed to load users.') + '</td></tr>';
+        }
+    } catch (error) {
+        console.error(error);
+        tbody.innerHTML = '<tr><td colspan="5" class="table-empty"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>Failed to load users. Please press Refresh.</td></tr>';
+    } finally {
+        if (refreshBtn) refreshBtn.classList.remove('is-loading');
+    }
+}
+
+function renderUsers() {
+    const tbody = document.getElementById('usersTableBody');
+    if (!tbody) return;
+    const keyword = toText(document.getElementById('searchUsers')?.value).trim().toLowerCase();
+    const rows = usersData.filter(u => !keyword || [u.name, u.id, u.branch, u.role, u.status].some(v => toText(v).toLowerCase().includes(keyword)));
+
+    const note = document.getElementById('usersFootnote');
+    if (note) note.innerText = 'Showing ' + rows.length + ' of ' + usersData.length + ' users.';
+
+    if (rows.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="table-empty"><i class="fa-regular fa-folder-open" aria-hidden="true"></i>No users found.</td></tr>';
+        return;
+    }
+
+    const statusMap = {
+        Approved: { cls: 'status-completed', icon: 'fa-circle-check' },
+        Rejected: { cls: 'status-rejected', icon: 'fa-circle-xmark' }
+    };
+    tbody.innerHTML = rows.map(u => {
+        const conf = statusMap[u.status] || { cls: 'status-pending', icon: 'fa-hourglass-half' };
+        return '<tr>' +
+            '<td data-label="User"><div><span class="log-user">' + escapeHtml(u.name || '-') + '</span><span class="log-sub">' + escapeHtml(u.id) + '</span></div></td>' +
+            '<td class="cell-muted" data-label="Branch">' + escapeHtml(u.branch || '-') + '</td>' +
+            '<td data-label="Role">' + escapeHtml(u.role || 'User') + '</td>' +
+            '<td data-label="Status"><span class="status-pill ' + conf.cls + '"><i class="fa-solid ' + conf.icon + '" aria-hidden="true"></i>' + escapeHtml(u.status || 'Pending') + '</span></td>' +
+            '<td class="cell-actions text-end" data-label="Actions"><div class="row-actions"><button type="button" class="btn-chip btn-chip-review" data-user-id="' + escapeHtml(u.id) + '" aria-label="Reset password for ' + escapeHtml(u.name || u.id) + '"><i class="fa-solid fa-key" aria-hidden="true"></i>Reset password</button></div></td>' +
+        '</tr>';
+    }).join('');
+}
+
+function generatePassword() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+    const values = new Uint32Array(10);
+    window.crypto.getRandomValues(values);
+    return Array.from(values, v => chars[v % chars.length]).join('');
+}
+
+function openUserPasswordModal(userId) {
+    const target = usersData.find(u => u.id === userId);
+    if (!target || !userPasswordModalInstance) return;
+    resetUserId = target.id;
+    document.getElementById('userPasswordName').innerText = target.name || '-';
+    document.getElementById('userPasswordEmail').innerText = target.id;
+    document.getElementById('userPasswordAlert').style.display = 'none';
+    const input = document.getElementById('userPasswordInput');
+    input.value = '';
+    input.readOnly = false;
+    document.getElementById('btnGeneratePassword').style.display = '';
+    document.getElementById('btnSaveUserPassword').style.display = '';
+    document.getElementById('btnCloseUserPassword').innerText = 'Cancel';
+    userPasswordModalInstance.show();
+}
+
+async function handleUserPasswordSubmit(e) {
+    e.preventDefault();
+    const btn = document.getElementById('btnSaveUserPassword');
+    const alertBox = document.getElementById('userPasswordAlert');
+    const input = document.getElementById('userPasswordInput');
+    const userId = resetUserId;
+    const password = input.value;
+    if (input.readOnly || btn.disabled) return;
+    alertBox.style.display = 'none';
+    if (password.length < 6) {
+        showFormAlert(alertBox, 'danger', 'Password must be at least 6 characters.');
+        return;
+    }
+
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+    try {
+        const result = await postToScript({ action: 'adminResetPassword', data: { userId: userId, password: password } });
+        if (result.status !== 'success') {
+            showFormAlert(alertBox, 'danger', result.message || 'Could not reset the password.');
+        } else if (currentUser && toText(currentUser.id).toLowerCase() === userId.toLowerCase()) {
+            forceRelogin('You changed your own password. Please sign in with the new password.');
+        } else if (resetUserId === userId) {
+            input.readOnly = true;
+            document.getElementById('btnGeneratePassword').style.display = 'none';
+            btn.style.display = 'none';
+            document.getElementById('btnCloseUserPassword').innerText = 'Close';
+            showFormAlert(alertBox, 'success', 'Password reset. Please give the password below to the user. It will not be shown again.');
+        }
+    } catch (error) {
+        console.error(error);
+        showFormAlert(alertBox, 'danger', 'System error. Please try again.');
+    } finally {
+        btn.disabled = false;
+        btn.innerText = 'Reset password';
+    }
 }
 
 function isManualPendingRequest(req) {
